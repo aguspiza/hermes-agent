@@ -1493,12 +1493,29 @@ def _run_browser_command(
         stdout_fd = os.open(stdout_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         stderr_fd = os.open(stderr_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
+            # Windows fix: .cmd shims (npx, agent-browser) need shell=True
+            import sys as _sys
+            _popen_args = list(cmd_parts)
+            _popen_kwargs = {
+                'stdout': stdout_fd,
+                'stderr': stderr_fd,
+                'stdin': subprocess.DEVNULL,
+                'env': browser_env,
+            }
+            if _sys.platform == 'win32':
+                _needs_shell = False
+                if cmd_parts and cmd_parts[0].lower() in ('npx', 'node'):
+                    _needs_shell = True
+                for _part in cmd_parts:
+                    if _part.lower().endswith(('.cmd', '.bat')):
+                        _needs_shell = True
+                        break
+                if _needs_shell:
+                    _popen_kwargs['shell'] = True
+                    _popen_args = [' '.join(cmd_parts)]
             proc = subprocess.Popen(
-                cmd_parts,
-                stdout=stdout_fd,
-                stderr=stderr_fd,
-                stdin=subprocess.DEVNULL,
-                env=browser_env,
+                _popen_args,
+                **_popen_kwargs,
             )
         finally:
             os.close(stdout_fd)

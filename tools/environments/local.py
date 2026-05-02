@@ -1,6 +1,7 @@
 """Local execution environment — spawn-per-call with session snapshot."""
 
 import os
+import sys
 import platform
 import shutil
 import signal
@@ -8,7 +9,7 @@ import subprocess
 import tempfile
 import time
 
-from tools.environments.base import BaseEnvironment, _pipe_stdin
+from tools.environments.base import BaseEnvironment, _pipe_stdin, _win_to_posix_path, _posix_to_win_path
 
 _IS_WINDOWS = platform.system() == "Windows"
 
@@ -327,6 +328,10 @@ class LocalEnvironment(BaseEnvironment):
         override the temp root explicitly (for example via terminal.env or a
         custom TMPDIR), then fall back to the host process environment.
         """
+        if sys.platform == 'win32':
+            # En Windows, tempfile.gettempdir() da C:\Users\...\Temp (válido para Python y Git Bash)
+            return tempfile.gettempdir().replace('\\', '/')
+        
         for env_var in ("TMPDIR", "TMP", "TEMP"):
             candidate = self.env.get(env_var) or os.environ.get(env_var)
             if candidate and candidate.startswith("/"):
@@ -368,7 +373,7 @@ class LocalEnvironment(BaseEnvironment):
             stderr=subprocess.STDOUT,
             stdin=subprocess.PIPE if stdin_data is not None else subprocess.DEVNULL,
             preexec_fn=None if _IS_WINDOWS else os.setsid,
-            cwd=self.cwd,
+            cwd=_posix_to_win_path(self.cwd),
         )
         if not _IS_WINDOWS:
             try:

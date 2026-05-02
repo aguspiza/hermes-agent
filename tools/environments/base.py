@@ -10,6 +10,7 @@ import codecs
 import json
 import logging
 import os
+import sys
 import select
 import shlex
 import subprocess
@@ -22,6 +23,26 @@ from typing import IO, Callable, Protocol
 
 from hermes_constants import get_hermes_home
 from tools.interrupt import is_interrupted
+
+def _win_to_posix_path(win_path: str) -> str:
+    """Convert Windows path to Git Bash POSIX path (C:\\foo -> /c/foo)."""
+    if sys.platform != 'win32' or not win_path:
+        return win_path
+    # Normalizar barras
+    p = win_path.replace('\\', '/')
+    if ':' in p:
+        drive, rest = p.split(':', 1)
+        return '/' + drive.lower() + rest
+    return p
+
+def _posix_to_win_path(posix_path: str) -> str:
+    """Convert Git Bash POSIX path to Windows path (/c/foo -> C:/foo)."""
+    if sys.platform != 'win32' or not posix_path:
+        return posix_path
+    if posix_path.startswith('/') and len(posix_path) > 2 and posix_path[2] == '/':
+        drive = posix_path[1].upper() + ':'
+        return drive + posix_path[2:]
+    return posix_path
 
 logger = logging.getLogger(__name__)
 
@@ -404,7 +425,7 @@ class BaseEnvironment(ABC):
 
         # Preserve bare ``~`` expansion, but rewrite ``~/...`` through
         # ``$HOME`` so suffixes with spaces remain a single shell word.
-        quoted_cwd = self._quote_cwd_for_cd(cwd)
+        quoted_cwd = self._quote_cwd_for_cd(_win_to_posix_path(cwd))
         parts.append(f"builtin cd {quoted_cwd} || exit 126")
 
         # Run the actual command
@@ -487,34 +508,46 @@ class BaseEnvironment(ABC):
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
         def _drain():
-            fd = proc.stdout.fileno()
-            idle_after_exit = 0
+            import sys
             try:
-                while True:
-                    try:
-                        ready, _, _ = select.select([fd], [], [], 0.1)
-                    except (ValueError, OSError):
-                        break  # fd already closed
-                    if ready:
+                if sys.platform == 'win32':
+                    if proc.stdout is None:
+                        return  # No hay pipe de stdout, nada que leer
+
+                    # Windows: select.select no soportado en pipes.
+                    # Leemos bytes directamente del fd usando os.read() (bloqueante).
+                    # El pipe cierra y devuelve b"" cuando el proceso termina.
+                    fd = proc.stdout.fileno()
+                    while True:
                         try:
                             chunk = os.read(fd, 4096)
                         except (ValueError, OSError):
                             break
                         if not chunk:
-                            break  # true EOF — all writers closed
+                            break  # EOF
                         output_chunks.append(decoder.decode(chunk))
-                        idle_after_exit = 0
-                    elif proc.poll() is not None:
-                        # bash is gone and the pipe was idle for ~100ms.  Give
-                        # it two more cycles to catch any buffered tail, then
-                        # stop — otherwise we wait forever on a grandchild pipe.
-                        idle_after_exit += 1
-                        if idle_after_exit >= 3:
-                            break
+                else:
+                    fd = proc.stdout.fileno()
+                    idle_after_exit = 0
+                    while True:
+                        try:
+                            ready, _, _ = select.select([fd], [], [], 0.1)
+                        except (ValueError, OSError):
+                            break  # fd already closed
+                        if ready:
+                            try:
+                                chunk = os.read(fd, 4096)
+                            except (ValueError, OSError):
+                                break
+                            if not chunk:
+                                break  # true EOF — all writers closed
+                            output_chunks.append(decoder.decode(chunk))
+                            idle_after_exit = 0
+                        elif proc.poll() is not None:
+                            idle_after_exit += 1
+                            if idle_after_exit >= 3:
+                                break
             finally:
-                # Flush any bytes buffered mid-sequence.  With ``errors="replace"``
-                # this emits U+FFFD for any final incomplete sequence rather than
-                # raising.
                 try:
                     tail = decoder.decode(b"", final=True)
                     if tail:
