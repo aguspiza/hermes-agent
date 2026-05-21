@@ -250,6 +250,20 @@ def _find_bash() -> str:
             if os.path.isfile(candidate):
                 return candidate
 
+    # Search for gitbash in PATH (user may have created a gitbash alias)
+    gitbash = shutil.which("gitbash")
+    if gitbash and os.path.isfile(gitbash):
+        return gitbash
+
+    # System Git in Program Files / Program Files (x86)
+    for candidate in (
+        os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Git", "bin", "bash.exe"),
+        os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Git", "bin", "bash.exe"),
+        os.path.join(_local_appdata, "Programs", "Git", "bin", "bash.exe"),
+    ):
+        if candidate and os.path.isfile(candidate):
+            return candidate
+
     found = shutil.which("bash")
     if found:
         return found

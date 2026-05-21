@@ -280,6 +280,27 @@ def _cwd_marker(session_id: str) -> str:
     return f"__HERMES_CWD_{session_id}__"
 
 
+def _win_to_posix_path(win_path: str) -> str:
+    """Convert Windows path to Git Bash POSIX path (C:\foo -> /c/foo)."""
+    if sys.platform != 'win32' or not win_path:
+        return win_path
+    p = win_path.replace('\\', '/')
+    if ':' in p:
+        drive, rest = p.split(':', 1)
+        return '/' + drive.lower() + rest
+    return p
+
+
+def _posix_to_win_path(posix_path: str) -> str:
+    """Convert Git Bash POSIX path to Windows path (/c/foo -> C:/foo)."""
+    if sys.platform != 'win32' or not posix_path:
+        return posix_path
+    if posix_path.startswith('/') and len(posix_path) > 2 and posix_path[2] == '/':
+        drive = posix_path[1].upper() + ':'
+        return drive + posix_path[2:]
+    return posix_path
+
+
 # ---------------------------------------------------------------------------
 # BaseEnvironment
 # ---------------------------------------------------------------------------
